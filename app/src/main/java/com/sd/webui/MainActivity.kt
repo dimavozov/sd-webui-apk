@@ -9,10 +9,8 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.*
 import android.provider.MediaStore
-import android.text.format.Formatter
 import android.util.Base64
 import android.view.*
 import android.webkit.*
@@ -101,15 +99,12 @@ class MainActivity : Activity() {
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
-                val intf = interfaces.nextElement()
-                val addrs = intf.inetAddresses
+                val addrs = interfaces.nextElement().inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (!addr.isLoopbackAddress && addr is Inet4Address) {
                         val ip = addr.hostAddress ?: ""
-                        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
-                            return ip.substringBeforeLast(".")
-                        }
+                        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) return ip.substringBeforeLast(".")
                     }
                 }
             }
@@ -135,9 +130,8 @@ class MainActivity : Activity() {
                     if (found.get() != null) return@submit
                     try {
                         val c = (URL("$target/ping").openConnection() as HttpURLConnection).apply { connectTimeout = 450; readTimeout = 450 }
-                        if (c.responseCode == 200) {
-                            val txt = c.inputStream.bufferedReader().readText()
-                            if (txt.contains("SD_WEBUI_OK")) found.compareAndSet(null, target)
+                        if (c.responseCode == 200 && c.inputStream.bufferedReader().readText().contains("SD_WEBUI_OK")) {
+                            found.compareAndSet(null, target)
                         }
                     } catch (_: Exception) {}
                 }
