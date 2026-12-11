@@ -4,12 +4,15 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.*
 import android.provider.MediaStore
+import android.text.format.Formatter
 import android.util.Base64
 import android.view.*
 import android.webkit.*
@@ -17,25 +20,42 @@ import android.widget.*
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private lateinit var wv: WebView
     private var cb: ValueCallback<Array<Uri>>? = null
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         val box = FrameLayout(this)
         wv = WebView(this)
         box.addView(wv, FrameLayout.LayoutParams(-1, -1))
+
         val btn = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_preferences)
             setBackgroundColor(0x99161B22.toInt()); alpha = 0.75f
-            setOnClickListener { askUrl(false) }
         }
-        box.addView(btn, FrameLayout.LayoutParams(105, 105).apply { gravity = Gravity.END or Gravity.TOP; topMargin = 140; marginEnd = 16 })
+        val lp = FrameLayout.LayoutParams(105, 105).apply { gravity = Gravity.END or Gravity.TOP; topMargin = 220; marginEnd = 16 }
+        var dX = 0f; var dY = 0f; var moved = false
+        btn.setOnTouchListener { v, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { dX = v.x - e.rawX; dY = v.y - e.rawY; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    if (Math.abs(e.rawX + dX - v.x) > 10 || Math.abs(e.rawY + dY - v.y) > 10) moved = true
+                    v.x = e.rawX + dX; v.y = e.rawY + dY; true
+                }
+                MotionEvent.ACTION_UP -> { if (!moved) askUrl(false); true }
+                else -> false
+            }
+        }
+        box.addView(btn, lp)
         setContentView(box)
 
         if (Build.VERSION.SDK_INT in 23..28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -45,7 +65,9 @@ class MainActivity : Activity() {
         wv.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; allowFileAccess = true; allowContentAccess = true; mixedContentMode = 0; useWideViewPort = true; loadWithOverviewMode = true }
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(v: WebView?, u: String?) { CookieManager.getInstance().flush() }
-            override fun onReceivedError(v: WebView?, r: WebResourceRequest?, e: WebResourceError?) { if (r?.isForMainFrame == true) Toast.makeText(this@MainActivity, "Сервер недоступен", Toast.LENGTH_LONG).show() }
+            override fun onReceivedError(v: WebView?, r: WebResourceRequest?, e: WebResourceError?) {
+                if (r?.isForMainFrame == true) autoDiscoverServer(silentIfFailed = false)
+            }
         }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onJsAlert(v: WebView?, u: String?, m: String?, r: JsResult?): Boolean { AlertDialog.Builder(this@MainActivity).setMessage(m).setPositiveButton("OK") { _, _ -> r?.confirm() }.show(); return true }
@@ -70,15 +92,78 @@ class MainActivity : Activity() {
                 }
             }
         }
+
         val url = getSharedPreferences("p", 0).getString("u", null)
-        if (url.isNullOrBlank()) askUrl(true) else wv.loadUrl(url)
+        if (url.isNullOrBlank()) autoDiscoverServer(silentIfFailed = false) else wv.loadUrl(url)
+    }
+
+    private fun getLocalSubnet(): String {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val intf = interfaces.nextElement()
+                val addrs = intf.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                        val ip = addr.hostAddress ?: ""
+                        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                            return ip.substringBeforeLast(".")
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return "192.168.0"
+    }
+
+    private fun autoDiscoverServer(silentIfFailed: Boolean) {
+        val dlg = ProgressDialog(this).apply { setMessage("🔍 Поиск SD WebUI сервера в Wi-Fi сети..."); setCancelable(false); show() }
+        thread {
+            val subnet = getLocalSubnet()
+            val found = AtomicReference<String?>(null)
+            val pool = Executors.newFixedThreadPool(45)
+            val saved = getSharedPreferences("p", 0).getString("u", null)
+            val candidates = mutableListOf<String>()
+            if (!saved.isNullOrBlank()) candidates.add(saved)
+            for (i in 1..254) candidates.add("http://$subnet.$i:8080")
+            if (subnet != "192.168.0") for (i in 1..254) candidates.add("http://192.168.0.$i:8080")
+            if (subnet != "192.168.1") for (i in 1..254) candidates.add("http://192.168.1.$i:8080")
+
+            for (target in candidates.distinct()) {
+                pool.submit {
+                    if (found.get() != null) return@submit
+                    try {
+                        val c = (URL("$target/ping").openConnection() as HttpURLConnection).apply { connectTimeout = 450; readTimeout = 450 }
+                        if (c.responseCode == 200) {
+                            val txt = c.inputStream.bufferedReader().readText()
+                            if (txt.contains("SD_WEBUI_OK")) found.compareAndSet(null, target)
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            pool.shutdown()
+            var waited = 0
+            while (!pool.isTerminated && found.get() == null && waited < 4500) { Thread.sleep(150); waited += 150 }
+            pool.shutdownNow()
+
+            runOnUiThread {
+                try { dlg.dismiss() } catch (_: Exception) {}
+                val res = found.get()
+                if (res != null) {
+                    getSharedPreferences("p", 0).edit().putString("u", res).apply()
+                    Toast.makeText(this, "Сервер найден: $res", Toast.LENGTH_SHORT).show()
+                    wv.loadUrl(res)
+                } else if (!silentIfFailed) {
+                    Toast.makeText(this, "Сервер не найден автоматически", Toast.LENGTH_SHORT).show()
+                    askUrl(true)
+                }
+            }
+        }
     }
 
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        if (req == 102) {
-            cb?.onReceiveValue(if (res == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null)
-            cb = null
-        }
+        if (req == 102) { cb?.onReceiveValue(if (res == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null); cb = null }
     }
 
     @Deprecated("Deprecated in Java")
@@ -103,8 +188,7 @@ class MainActivity : Activity() {
     private fun saveGallery(bytes: ByteArray, name: String, mime: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val cv = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SDWebUI")
             }
             val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("MediaStore error")
@@ -118,9 +202,12 @@ class MainActivity : Activity() {
 
     private fun askUrl(force: Boolean) {
         val inp = EditText(this).apply { setText(getSharedPreferences("p", 0).getString("u", "http://192.168.0.187:8080")) }
-        AlertDialog.Builder(this).setTitle("Адрес SD WebUI").setView(inp).setCancelable(!force).setPositiveButton("OK") { _, _ ->
-            var u = inp.text.toString().trim(); if (!u.startsWith("http")) u = "http://$u"; u = u.trimEnd('/')
-            getSharedPreferences("p", 0).edit().putString("u", u).apply(); wv.loadUrl(u)
-        }.apply { if (!force) setNegativeButton("Отмена", null) }.show()
+        AlertDialog.Builder(this).setTitle("Адрес SD WebUI").setView(inp).setCancelable(!force)
+            .setPositiveButton("OK") { _, _ ->
+                var u = inp.text.toString().trim(); if (!u.startsWith("http")) u = "http://$u"; u = u.trimEnd('/')
+                getSharedPreferences("p", 0).edit().putString("u", u).apply(); wv.loadUrl(u)
+            }
+            .setNeutralButton("🔍 Найти в сети") { _, _ -> autoDiscoverServer(silentIfFailed = false) }
+            .apply { if (!force) setNegativeButton("Отмена", null) }.show()
     }
 }
