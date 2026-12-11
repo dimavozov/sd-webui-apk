@@ -9,6 +9,7 @@ jobs:
         with: { distribution: 'temurin', java-version: '17' }
       - uses: gradle/actions/setup-gradle@v3
         with: { gradle-version: '8.4' }
-      - run: gradle assembleDebug --no-daemon
+      - run: keytool -genkey -v -keystore app/release.keystore -alias sdwebui -keyalg RSA -keysize 2048 -validity 10000 -storepass sdwebui123 -keypass sdwebui123 -dname "CN=SDWebUI, OU=Dev, O=Local, L=Moscow, S=Moscow, C=RU"
+      - run: gradle assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
-        with: { name: SD-WebUI-App, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: { name: SD-WebUI-Release, path: app/build/outputs/apk/release/app-release.apk }
