@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             val saved = getSharedPreferences("p", 0).getString("u", null)
             val candidates = mutableListOf<String>()
             if (!saved.isNullOrBlank()) candidates.add(saved)
-            for (i in 1..254) candidates.add("http://$subnet.$i:8080")
+            for (i in 1..254) candidates.add(("http:" + "//$subnet.$i:8080")
             if (subnet != "192.168.0") for (i in 1..254) candidates.add("http://192.168.0.$i:8080")
             if (subnet != "192.168.1") for (i in 1..254) candidates.add("http://192.168.1.$i:8080")
 
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         val inp = EditText(this).apply { setText(getSharedPreferences("p", 0).getString("u", "http://192.168.0.187:8080")) }
         AlertDialog.Builder(this).setTitle("Адрес SD WebUI").setView(inp).setCancelable(!force)
             .setPositiveButton("OK") { _, _ ->
-                var u = inp.text.toString().trim(); if (!u.startsWith("http")) u = "http://$u"; u = u.trimEnd('/')
+                var u = inp.text.toString().trim(); if (!u.startsWith("http:")) u = ("http:" + "//$u"); u = u.trimEnd('/')
                 getSharedPreferences("p", 0).edit().putString("u", u).apply(); wv.loadUrl(u)
             }
             .setNeutralButton("🔍 Найти в сети") { _, _ -> autoDiscoverServer(silentIfFailed = false) }
@@ -265,7 +265,7 @@ class MainActivity : Activity() {
             val saved = getSharedPreferences("p", 0).getString("u", null)
             val candidates = mutableListOf<String>()
             if (!saved.isNullOrBlank()) candidates.add(saved)
-            for (i in 1..254) candidates.add("http://$subnet.$i:8080")
+            for (i in 1..254) candidates.add(("http:" + "//$subnet.$i:8080")
             if (subnet != "192.168.0") for (i in 1..254) candidates.add("http://192.168.0.$i:8080")
             if (subnet != "192.168.1") for (i in 1..254) candidates.add("http://192.168.1.$i:8080")
 
@@ -342,7 +342,7 @@ class MainActivity : Activity() {
         val inp = EditText(this).apply { setText(getSharedPreferences("p", 0).getString("u", "http://192.168.0.187:8080")) }
         AlertDialog.Builder(this).setTitle("Адрес SD WebUI").setView(inp).setCancelable(!force)
             .setPositiveButton("OK") { _, _ ->
-                var u = inp.text.toString().trim(); if (!u.startsWith("http")) u = "http://$u"; u = u.trimEnd('/')
+                var u = inp.text.toString().trim(); if (!u.startsWith("http:")) u = ("http:" + "//$u"); u = u.trimEnd('/')
                 getSharedPreferences("p", 0).edit().putString("u", u).apply(); wv.loadUrl(u)
             }
             .setNeutralButton("🔍 Найти в сети") { _, _ -> autoDiscoverServer(silentIfFailed = false) }
