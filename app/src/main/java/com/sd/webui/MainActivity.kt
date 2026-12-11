@@ -2,8 +2,10 @@ package com.sd.webui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.*
@@ -12,29 +14,19 @@ import android.util.Base64
 import android.view.*
 import android.webkit.*
 import android.widget.*
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
     private lateinit var wv: WebView
     private var cb: ValueCallback<Array<Uri>>? = null
-    private val pick = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { u -> cb?.onReceiveValue(u.toTypedArray()); cb = null }
-    private val perm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
-        hideBars()
-        if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            perm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }
         val box = FrameLayout(this)
         wv = WebView(this)
         box.addView(wv, FrameLayout.LayoutParams(-1, -1))
@@ -46,6 +38,9 @@ class MainActivity : AppCompatActivity() {
         box.addView(btn, FrameLayout.LayoutParams(105, 105).apply { gravity = Gravity.END or Gravity.TOP; topMargin = 140; marginEnd = 16 })
         setContentView(box)
 
+        if (Build.VERSION.SDK_INT in 23..28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 101)
+        }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(wv, true) }
         wv.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; allowFileAccess = true; allowContentAccess = true; mixedContentMode = 0; useWideViewPort = true; loadWithOverviewMode = true }
         wv.webViewClient = object : WebViewClient() {
@@ -55,7 +50,11 @@ class MainActivity : AppCompatActivity() {
         wv.webChromeClient = object : WebChromeClient() {
             override fun onJsAlert(v: WebView?, u: String?, m: String?, r: JsResult?): Boolean { AlertDialog.Builder(this@MainActivity).setMessage(m).setPositiveButton("OK") { _, _ -> r?.confirm() }.show(); return true }
             override fun onJsConfirm(v: WebView?, u: String?, m: String?, r: JsResult?): Boolean { AlertDialog.Builder(this@MainActivity).setMessage(m).setPositiveButton("Да") { _, _ -> r?.confirm() }.setNegativeButton("Нет") { _, _ -> r?.cancel() }.show(); return true }
-            override fun onShowFileChooser(v: WebView?, f: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean { cb?.onReceiveValue(null); cb = f; pick.launch("image/*"); return true }
+            override fun onShowFileChooser(v: WebView?, f: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean {
+                cb?.onReceiveValue(null); cb = f
+                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 102)
+                return true
+            }
         }
         wv.setDownloadListener { url, _, cd, mt, _ ->
             val fn = URLUtil.guessFileName(url, cd, mt).ifBlank { "sd_${System.currentTimeMillis()}.png" }
@@ -71,24 +70,34 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() { if (wv.canGoBack()) wv.goBack() else finish() } })
         val url = getSharedPreferences("p", 0).getString("u", null)
         if (url.isNullOrBlank()) askUrl(true) else wv.loadUrl(url)
     }
 
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        if (req == 102) {
+            cb?.onReceiveValue(if (res == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null)
+            cb = null
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (wv.canGoBack()) wv.goBack() else super.onBackPressed() }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
 
     private fun hideBars() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.let {
+                    it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             }
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        }
+        } catch (_: Exception) {}
     }
 
     private fun saveGallery(bytes: ByteArray, name: String, mime: String) {
